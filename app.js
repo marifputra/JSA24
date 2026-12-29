@@ -6180,11 +6180,35 @@ function waMiss(rows){
  if(!rows.length)box.textContent='Belum ada pertanyaan.';
  for(const row of rows.sort((a,b)=>b.time-a.time))waLine(box,row.text,'Ajari',()=>{waEl('waAlias').value=row.text;waEl('waSearch').focus()});
 }
+let waPhones=[];
+function waModeChanged(){
+ const mode=waEl('waMode').value;
+ waEl('waNumbers').hidden=mode!=='selected';
+ waEl('waModeHelp').textContent=mode==='selected'?'Gunakan menu 7 di Mac. Hanya nomor dalam daftar yang dilayani, termasuk penguji jika ditambahkan.':mode==='public'?'Gunakan menu 6 di Mac untuk semua pelanggan.':'Gunakan menu 2 di Mac untuk satu penguji.';
+}
+function waDrawNumbers(){
+ const box=waEl('waPhoneList');box.replaceChildren();
+ waEl('waNumberNote').textContent=waPhones.length+' / 100 nomor. Simpan semua perubahan untuk menerapkan.';
+ for(const phone of waPhones)waLine(box,'+'+phone,'Hapus',()=>{waPhones=waPhones.filter(p=>p!==phone);waDrawNumbers()});
+}
+function waAddNumbers(){
+ const el=waEl('waInput'),candidate=new Set(waPhones);
+ for(const raw of el.value.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean)){
+   const phone=raw.replace(/[ ()-]/g,'').replace(/^\+62/,'62').replace(/^0/,'62');
+   if(!/^628\d{7,11}$/.test(phone)){waEl('waNumberNote').textContent='Nomor tidak valid: '+raw+'. Pisahkan dengan baris baru.';return false}
+   candidate.add(phone);
+ }
+ if(candidate.size>100){waEl('waNumberNote').textContent='Maksimal 100 nomor.';return false}
+ waPhones=[...candidate];el.value='';waDrawNumbers();return true;
+}
 async function loadWA(){
  waEl('waSave').disabled=true;
  try{
   const r=await waApi('config');waCfg=r.config;
-  for(const field of ['enabled','public','alerts','greeting','joke']){
+  waPhones=[...(waCfg.phones||[])];waEl('waInput').value='';
+  waEl('waMode').value=waCfg.mode||(waCfg.public?'public':'test');
+  waDrawNumbers();waModeChanged();
+  for(const field of ['enabled','alerts','greeting','joke']){
    waEl('wa'+field[0].toUpperCase()+field.slice(1))[typeof waCfg[field]==='boolean'?'checked':'value']=waCfg[field];
   }
   waFilter();waList();waMiss(r.misses);
@@ -6193,8 +6217,11 @@ async function loadWA(){
  }catch(e){waEl('waStatus').textContent=e.message}
 }
 async function saveWA(){
- const cfg={...waCfg,enabled:waEl('waEnabled').checked,public:waEl('waPublic').checked,alerts:waEl('waAlerts').checked,greeting:waEl('waGreeting').value,joke:waEl('waJoke').value};
- if((cfg.public&&!waCfg.public||cfg.alerts&&!waCfg.alerts)&&!confirm('Aktifkan pengiriman otomatis sesuai pilihan ini?'))return;
+ const mode=waEl('waMode').value;
+ if(mode==='selected'&&!waAddNumbers())return;
+ if(mode==='selected'&&!waPhones.length)return alert('Tambahkan minimal satu nomor.');
+ const cfg={...waCfg,mode,phones:waPhones,enabled:waEl('waEnabled').checked,public:mode==='public',alerts:waEl('waAlerts').checked,greeting:waEl('waGreeting').value,joke:waEl('waJoke').value};
+ if((cfg.public&&!waCfg.public||cfg.alerts&&!waCfg.alerts||mode==='selected'&&(waCfg.mode!==mode||waPhones.some(n=>!waCfg.phones?.includes(n))))&&!confirm('Aktifkan pengiriman otomatis sesuai pilihan ini?'))return;
  try{await waApi('config',{save:cfg});await loadWA();waEl('waStatus').textContent='Pengaturan tersimpan. '+waEl('waStatus').textContent}catch(e){alert(e.message)}
 }
 async function clearWA(){
