@@ -4,7 +4,7 @@ const digest=s=>crypto.createHash('sha256').update(s).digest('hex')
 const day=d=>new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Jakarta',day:'numeric',month:'numeric',year:'numeric'}).format(d).split('/').map(Number).join('/')
 const parseDate=s=>String(s).match(/^(\d+)\/(\d+)\/(\d+)/)?.slice(1).map(Number).join('/')
 const money=n=>'Rp'+Number(n).toLocaleString('id-ID')
-const defaults={enabled:true,public:false,alerts:false,greeting:'Halo, ada yang bisa kami bantu? 😊\nSelamat datang di *Jaya Sakti Abadi*.',joke:'Tanyakan ke Om Gemoy 😄',aliases:{}}
+const defaults={mode:"test",phones:[],enabled:true,public:false,alerts:false,greeting:'Halo, ada yang bisa kami bantu? 😊\nSelamat datang di *Jaya Sakti Abadi*.',joke:'Tanyakan ke Om Gemoy 😄',aliases:{}}
 function setup({q,admin,owner,token,body,send,limited,waPhone,product}){
  let ready
  async function init(){
@@ -18,7 +18,7 @@ function setup({q,admin,owner,token,body,send,limited,waPhone,product}){
  const config=()=>get('config',defaults)
  const staff=()=>waPhone(process.env.JSA_ADMIN_PHONE)
  const boss=()=>waPhone(process.env.JSA_OWNER_PHONE)
- const allowed=(cfg,ph)=>ph&&(cfg.public||ph===waPhone(process.env.JSA_TEST_PHONE))
+ const allowed=(cfg,ph)=>ph&&(cfg.mode==='selected'?cfg.phones.includes(ph):cfg.public||ph===waPhone(process.env.JSA_TEST_PHONE))
  async function code(kind,phone,user=''){
   const value=crypto.randomBytes(8).toString('hex')
   await put('code:'+kind+':'+phone,{hash:digest(value),user},300000)
@@ -106,7 +106,13 @@ function setup({q,admin,owner,token,body,send,limited,waPhone,product}){
      if(!row)return fail('Produk tidak ditemukan untuk '+alias)
      aliases[alias]={name:row.name.trim(),id:Number(p.id)}
     }
-    await put('config',{enabled:x.enabled===true,public:x.public===true,alerts:x.alerts===true,greeting:x.greeting.trim(),joke:x.joke.trim(),aliases})
+    const mode=x.mode??(x.public?'public':'test')
+    if(!['selected','test','public'].includes(mode))return fail('Mode tidak valid.')
+    if(!Array.isArray(x.phones??[]))return fail('Daftar nomor tidak valid.')
+    const phones=[...new Set((x.phones??[]).map(v=>typeof v==='string'&&/^(?:0|\+?62)8[0-9 ()-]+$/.test(v.trim())?waPhone(v):null))]
+    if(phones.includes(null)||phones.length>100)return fail('Periksa nomor Indonesia. Maksimal 100 nomor.')
+    if(mode==='selected'&&!phones.length)return fail('Tambahkan minimal satu nomor.')
+    await put('config',{mode,phones,enabled:x.enabled===true,public:mode==='public',alerts:x.alerts===true,greeting:x.greeting.trim(),joke:x.joke.trim(),aliases})
    }
    return ok({config:await config(),misses:await list('miss'),last:await get('heartbeat'),configured:!!process.env.JSA_BOT_KEY})
   }
