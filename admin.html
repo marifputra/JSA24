@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2a">
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Admin JSA</title>
-<link rel="stylesheet" href="style.css?v=wa-v5">
+<link rel="stylesheet" href="style.css?v=wa-v52">
 </head>
 <body>
 <header class="topbar">
@@ -312,9 +312,18 @@
 <div class="wa-layout">
 <section class="wa-card"><h3>Pelayanan</h3>
 <label><input type="checkbox" id="waEnabled"> Bot aktif</label>
-<label><input type="checkbox" id="waPublic"> Layani semua chat pribadi</label>
+<label>Mode pelayanan<select id="waMode" onchange="waModeChanged()">
+<option value="test">Satu nomor penguji</option>
+<option value="selected">Beberapa nomor terpilih</option>
+<option value="public">Semua chat pribadi</option>
+</select></label>
+<div id="waNumbers" hidden>
+<label>Nomor pelanggan<textarea id="waInput" rows="3" placeholder="08… atau +628…&#10;Satu nomor per baris"></textarea></label>
+<button class="btn" type="button" onclick="waAddNumbers()">Tambah nomor</button>
+<p id="waNumberNote" role="status"></p><div id="waPhoneList" style="max-height:240px;overflow:auto"></div>
+</div><p id="waModeHelp"></p>
 <label><input type="checkbox" id="waAlerts"> Aktifkan notifikasi</label>
-<p>Jika mode publik mati, hanya nomor penguji yang dilayani. Notifikasi pelanggan memerlukan persetujuan.</p>
+<p>Notifikasi pelanggan memerlukan persetujuan dan mengikuti mode yang dipilih.</p>
 <label>Pesan pembuka<textarea id="waGreeting" maxlength="500" rows="4"></textarea></label>
 <label>Balasan saat harga naik bersama<textarea id="waJoke" maxlength="300" rows="2"></textarea></label>
 <button class="btn" id="waSave" onclick="saveWA()" disabled>Simpan semua perubahan</button></section>
@@ -350,6 +359,6 @@ function loadPdfFallback(){if(window.jspdf||window.pdfFallbackStarted)return;win
 <script src="/vendor/jspdf.umd.min.js" onerror="loadPdfFallback()" onload="if(!window.jspdf)loadPdfFallback()"></script>
 <script src="config.js?v=member-order-id"></script>
 <script src="data-stok-barang.js?v=stok-1527"></script>
-<script src="app.js?v=wa-v5"></script>
+<script src="app.js?v=wa-v52"></script>
 </body>
 </html>
