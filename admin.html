@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#123b2a">
   <link rel="manifest" href="/manifest.webmanifest">
   <title>Admin JSA</title>
-<link rel="stylesheet" href="style.css?v=riwayat-harian-inline-v1">
+<link rel="stylesheet" href="style.css?v=wa-v5">
 </head>
 <body>
 <header class="topbar">
@@ -44,6 +44,7 @@
       <button class="tab-btn" onclick="showAdminPage('akun')">Data Member</button>
       <button class="tab-btn" onclick="showAdminPage('backup')">Backup Data</button>
       <button class="tab-btn" onclick="showAdminPage('owner')">Keuangan Pemilik 🔒</button>
+      <button class="tab-btn" onclick="showAdminPage('wa')">Bot WhatsApp</button>
     </div>
 
     <div id="page-kategori" class="admin-page active">
@@ -295,7 +296,38 @@
       </div>
     </div>
 
-    <div id="page-owner" class="admin-page">
+    <div id="page-wa" class="admin-page">
+<style>
+#page-wa .wa-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(325px,100%),1fr));gap:16px}
+#page-wa .wa-card{padding:20px;border:1px solid #d7e5dd;background:white;border-radius:16px;color:#143b2b;min-width:0}
+#page-wa label{display:block;margin:12px 0;font-weight:600}
+#page-wa textarea,#page-wa input[type=text],#page-wa select{display:block;box-sizing:border-box;width:100%;padding:11px;border:1px solid #c8dace;border-radius:9px;font:inherit;margin:7px 0;white-space:normal}
+#page-wa input[type=checkbox]{width:auto;accent-color:#157545}
+#page-wa .wa-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #dce8df;padding:10px 0;overflow-wrap:anywhere}
+#page-wa .wa-item button{border:0;border-radius:8px;padding:8px;color:#164835;background:#edf6ed;cursor:pointer}
+#page-wa button{margin:4px 0}#page-wa p{line-height:1.5}
+</style>
+<h2>Bot WhatsApp</h2>
+<p id="waStatus" role="status">Membaca pengaturan…</p>
+<div class="wa-layout">
+<section class="wa-card"><h3>Pelayanan</h3>
+<label><input type="checkbox" id="waEnabled"> Bot aktif</label>
+<label><input type="checkbox" id="waPublic"> Layani semua chat pribadi</label>
+<label><input type="checkbox" id="waAlerts"> Aktifkan notifikasi</label>
+<p>Jika mode publik mati, hanya nomor penguji yang dilayani. Notifikasi pelanggan memerlukan persetujuan.</p>
+<label>Pesan pembuka<textarea id="waGreeting" maxlength="500" rows="4"></textarea></label>
+<label>Balasan saat harga naik bersama<textarea id="waJoke" maxlength="300" rows="2"></textarea></label>
+<button class="btn" id="waSave" onclick="saveWA()" disabled>Simpan semua perubahan</button></section>
+<section class="wa-card"><h3>Ajari bot</h3><p>Hubungkan sebutan pelanggan dengan satu produk.</p>
+<label>Istilah<input id="waAlias" type="text" maxlength="50" placeholder="Misalnya gula sp"></label>
+<label>Cari nama produk<input type="text" id="waSearch" oninput="waFilter()" placeholder="Ketik gula"></label>
+<select id="waProduct" aria-label="Produk"></select>
+<button class="btn" onclick="waTeach()">Tambahkan ke daftar</button><p>Klik Simpan semua perubahan untuk menerapkan.</p>
+<div id="waAliases"></div></section>
+<section class="wa-card"><h3>Pertanyaan belum terjawab</h3><p>Istilah pencarian dalam 7 hari terakhir. Pilih Ajari lalu tentukan produk yang sesuai.</p>
+<div id="waMiss"></div><button class="btn" onclick="clearWA()">Bersihkan riwayat</button></section>
+</div></div>
+<div id="page-owner" class="admin-page">
       <div class="panel">
         <div class="section-head"><div><h2>Keuangan Pemilik</h2><p class="hint">Ringkasan omzet, modal terjual, keuntungan, dan nilai modal stok hanya tersedia setelah verifikasi password pemilik.</p></div></div>
         <div id="ownerLoginPanel" class="owner-login-panel">
@@ -305,7 +337,7 @@
         </div>
         <div id="ownerFinancePanel" class="hidden">
           <div class="section-head"><p class="hint">Sesi pemilik aktif di perangkat ini.</p><button class="btn secondary" onclick="lockOwnerFinance()">Kunci kembali</button></div>
-          <div id="ownerFinanceSummary" class="owner-finance-summary"></div>
+          <button class="btn" onclick="waCode('owner')">Kode laporan WhatsApp</button><div id="ownerFinanceSummary"  class="owner-finance-summary"></div>
         </div>
       </div>
     </div>
@@ -318,6 +350,6 @@ function loadPdfFallback(){if(window.jspdf||window.pdfFallbackStarted)return;win
 <script src="/vendor/jspdf.umd.min.js" onerror="loadPdfFallback()" onload="if(!window.jspdf)loadPdfFallback()"></script>
 <script src="config.js?v=member-order-id"></script>
 <script src="data-stok-barang.js?v=stok-1527"></script>
-<script src="app.js?v=riwayat-harian-inline-v1"></script>
+<script src="app.js?v=wa-v5"></script>
 </body>
 </html>
