@@ -2583,16 +2583,16 @@ function ensureDataBarangRokokTambahan() {
 }
 
 const getOrders = () => JSON.parse(localStorage.getItem('jsa_orders') || '[]');
-function setOrders(orders) {
+function setOrders(orders, replaceOrders = false) {
   localStorage.setItem('jsa_orders', JSON.stringify(orders));
-  saveStateToServerSoon({ orders });
+  if (replaceOrders) saveStateToServerSoon({ orders, replaceOrders });
 }
 
 const getMembers = () => JSON.parse(localStorage.getItem('jsa_members') || '[]').map(normalizeMemberAccount);
-function setMembers(members) {
+function setMembers(members, options = {}) {
   const normalized = members.map(normalizeMemberAccount);
   localStorage.setItem('jsa_members', JSON.stringify(normalized));
-  saveStateToServerSoon({ members: normalized });
+  if (options.sync !== false && IS_ADMIN_PAGE) saveStateToServerSoon({ members: normalized });
 }
 
 function normalizeMemberAccount(member = {}) {
@@ -2696,22 +2696,17 @@ function saveStateToServerSoon(patch = {}) {
 
 async function saveStateToServer(patch = null) {
   if (!SERVER_MODE || syncingState) return;
-  const payload = patch || pendingStatePatch;
-  pendingStatePatch = {};
-  if (!Object.keys(payload).length) return;
+  if (!IS_ADMIN_PAGE) return;
   try {
-    await fetch(API_BASE + '/api/state', {
-      method: 'POST',
-      headers: apiHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload)
-    });
+    await saveStateToServerNow(patch || {});
   } catch (err) {
-    console.warn('Gagal sinkron ke server lokal:', err);
+    alert('Perubahan belum tersimpan di server. ' + err.message);
   }
 }
 
 async function saveStateToServerNow(patch = {}) {
-  if (!SERVER_MODE || syncingState) return;
+  if (!SERVER_MODE) return;
+  if (syncingState) throw Error('Tunggu sinkronisasi selesai.');
   clearTimeout(saveTimer);
   const payload = { ...pendingStatePatch, ...patch };
   pendingStatePatch = {};
@@ -2723,7 +2718,7 @@ async function saveStateToServerNow(patch = {}) {
     body: JSON.stringify(payload)
   });
   const result = await res.json().catch(() => ({}));
-  if (!res.ok || result.ok === false) {
+  if (!res.ok || result.ok !== true) {
     if (res.status === 401 || String(result.error || '').toLowerCase().includes('admin ditolak')) {
       localStorage.removeItem('jsa_admin');
       localStorage.removeItem('jsa_admin_token');
@@ -2731,6 +2726,7 @@ async function saveStateToServerNow(patch = {}) {
     }
     throw new Error(result.error || 'Gagal menyimpan data ke server.');
   }
+  return result.state;
 }
 
 async function loadStateFromServer() {
@@ -4672,19 +4668,19 @@ async function saveMemberAccount() {
   if (index >= 0) members[index] = { ...members[index], ...member };
   else members.unshift(member);
 
-  setMembers(members);
   try {
-    const patch = { members };
-    if (oldUsername && oldUsername !== member.username) patch.deletedMemberUsernames = [oldUsername];
+    const patch = { members: [member] };
+    if (oldUsername && oldUsername !== member.username) patch.renameMember = { from: oldUsername, to: member.username };
     await saveStateToServerNow(patch);
+    setMembers(members, { sync: false });
   } catch (err) {
-    return alert('Akun tersimpan di browser, tapi gagal tersimpan ke server: ' + err.message);
+    return alert('Akun gagal disimpan: ' + err.message);
   }
 
   clearMemberAccountForm();
   renderMembers();
   renderStats();
-  alert('Akun member berhasil disimpan. Password login: member123');
+  alert(index >= 0 ? 'Akun diperbarui. Password tetap sama.' : 'Akun member berhasil disimpan. Password login: member123');
 }
 
 function editMemberAccount(username) {
@@ -4706,11 +4702,11 @@ async function toggleMemberAccount(username) {
   const member = members.find(m => m.username === username);
   if (!member) return;
   member.active = !member.active;
-  setMembers(members);
   try {
-    await saveStateToServerNow({ members });
+    await saveStateToServerNow({ members: [member] });
+    setMembers(members, { sync: false });
   } catch (err) {
-    return alert('Status akun berubah di browser, tapi gagal tersimpan ke server: ' + err.message);
+    return alert('Status akun gagal disimpan: ' + err.message);
   }
   renderMembers();
 }
@@ -4721,11 +4717,11 @@ async function deleteMemberAccount(username) {
   if (!confirm(`Hapus akun member "${member.username}"? Riwayat belanja tetap tersimpan di transaksi.`)) return;
 
   const members = getMembers().filter(m => m.username !== username);
-  setMembers(members, { sync: false });
   try {
     await saveStateToServerNow({ deletedMemberUsernames: [username] });
+    setMembers(members, { sync: false });
   } catch (err) {
-    return alert('Akun terhapus di browser, tapi gagal terhapus di server: ' + err.message);
+    return alert('Akun gagal dihapus: ' + err.message);
   }
 
   if (getMember()?.username === username) {
@@ -5089,7 +5085,7 @@ function importData(event) {
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const data = JSON.parse(reader.result);
       if (!Array.isArray(data.products) || !Array.isArray(data.categories)) {
@@ -5099,12 +5095,13 @@ function importData(event) {
       localStorage.removeItem(DELETED_PRODUCTS_KEY);
       setProducts(data.products);
       setCategories(data.categories);
-      setOrders(Array.isArray(data.orders) ? data.orders : []);
+      if (Array.isArray(data.orders)) setOrders(data.orders, true);
       setMembers(Array.isArray(data.members) ? data.members : []);
       if (Array.isArray(data.promos)) setPromos(data.promos);
       cart = [];
       saveCart();
       showDash();
+      await saveStateToServerNow();
       alert('Backup berhasil diimport.');
     } catch (err) {
       alert('Import gagal: ' + err.message);
@@ -5825,13 +5822,18 @@ function toggleOrderDetail(orderId){
   renderOrders();
 }
 
-function toggleOrderPrepared(orderId) {
-  const orders = getOrders();
+async function toggleOrderPrepared(orderId) {
+  let orders = getOrders();
   const order = orders.find(o => String(o.id) === String(orderId));
   if (!order) return;
   order.prepared = !order.prepared;
   order.preparedAt = order.prepared ? new Date().toLocaleString('id-ID') : '';
-  setOrders(orders);
+  try {
+    const state = await saveStateToServerNow({ orderStatus: { id: order.id, prepared: order.prepared } });
+    localStorage.setItem('jsa_orders', JSON.stringify(state?.orders || orders));
+  } catch (err) {
+    return alert('Status gagal disimpan. ' + err.message);
+  }
   renderOrders();
   renderStats();
   updateOrderBadge();
@@ -5846,19 +5848,21 @@ function recalculateOrder(order) {
   return order;
 }
 
-async function syncOrdersAndProducts(orders, products) {
-  localStorage.setItem('jsa_orders', JSON.stringify(orders));
-  localStorage.setItem('jsa_products', JSON.stringify(products.map(normalizeProduct)));
+async function syncOrdersAndProducts(orders, products, orderId) {
   try {
-    await saveStateToServerNow({ orders, products: products.map(normalizeProduct) });
+    const next = orders.find(o => String(o.id) === String(orderId)) || null;
+    const state = await saveStateToServerNow({ orderChange: { id: orderId, next } });
+    applyServerState(state || { orders, products });
   } catch (err) {
-    return alert('Data berubah di browser, tapi gagal tersimpan ke server: ' + err.message);
+    alert('Transaksi gagal disimpan. ' + err.message);
+    return false;
   }
   renderOrders();
   renderStats();
   renderProducts();
   renderStockReport();
   updateStockBadge();
+  return true;
 }
 
 async function editOrderItem(orderId, itemIndex) {
@@ -5897,8 +5901,7 @@ async function editOrderItem(orderId, itemIndex) {
   const stockDiff = +(nextQtySmall - oldQtySmall).toFixed(2);
 
   if (product && stockDiff > n(product.stockSmall)) {
-    const lanjut = confirm(`Stok ${product.name} kurang. Tersedia ${formatStock(product)}. Tetap simpan edit transaksi?`);
-    if (!lanjut) return;
+    return alert('Stok tidak cukup.');
   }
 
   if (product) {
@@ -5915,7 +5918,7 @@ async function editOrderItem(orderId, itemIndex) {
   if (product) item.costSmall = n(product.cost || item.costSmall || 0);
 
   recalculateOrder(order);
-  await syncOrdersAndProducts(orders, products);
+  if (!await syncOrdersAndProducts(orders, products, orderId)) return;
   alert('Item transaksi berhasil diedit.');
 }
 
@@ -5941,7 +5944,7 @@ async function deleteOrderItem(orderId, itemIndex) {
     recalculateOrder(order);
   }
 
-  await syncOrdersAndProducts(orders, products);
+  if (!await syncOrdersAndProducts(orders, products, orderId)) return;
   alert('Item transaksi berhasil dihapus.');
 }
 
@@ -5965,7 +5968,7 @@ async function deleteOrderTransaction(orderId) {
     localStorage.setItem('jsa_open_order', '');
   }
 
-  await syncOrdersAndProducts(orders, products);
+  if (!await syncOrdersAndProducts(orders, products, orderId)) return;
   updateOrderBadge();
   alert('Transaksi berhasil dihapus dan stok dikembalikan.');
 }
@@ -6054,9 +6057,14 @@ function renderOrderDayTransactions(transactions,compact=true){
 }
 
 
-function clearOrders() {
+async function clearOrders() {
   if (!confirm('Hapus semua transaksi?')) return;
-  setOrders([]);
+  try {
+    await saveStateToServerNow({ orders: [], replaceOrders: true });
+    setOrders([]);
+  } catch (err) {
+    return alert('Gagal menghapus transaksi. ' + err.message);
+  }
   renderOrders();
   renderStats();
   renderStockReport();
