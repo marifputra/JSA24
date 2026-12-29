@@ -2935,7 +2935,7 @@ async function authenticateMember(username, password) {
       if (res.ok && result.ok && result.member) return result.member;
       throw new Error(result.error || 'Username atau password member salah.');
     } catch (err) {
-      console.warn('Login member server gagal, memakai akun demo lokal:', err);
+      throw err;
     }
   }
 
@@ -3410,6 +3410,7 @@ async function memberLogin() {
 }
 
 function memberKeluar() {
+  if(SERVER_MODE)fetch(API_BASE+'/api/member-logout',{method:'POST'}).catch(()=>{});
   localStorage.removeItem('jsa_member');
   updateMemberAccess();
   renderMemberBox();
@@ -3855,6 +3856,10 @@ async function checkout() {
         body: JSON.stringify({ member, cart })
       });
       const result = await res.json();
+      if(res.status===401){
+        localStorage.removeItem('jsa_member');
+        updateMemberAccess();renderMemberBox();
+      }
       if (!res.ok || !result.ok) return alert(result.error || 'Checkout gagal.');
 
       // Checkout hanya menerima order baru; katalog lengkap tidak perlu dikirim
@@ -3953,7 +3958,7 @@ async function checkout() {
 }
 
 function showAdminPage(page){
-  const map = {kategori:0, tambah:1, barang:2, inventory:3, nota:4, harian:5, member:6, promo:7, akun:8, backup:9, owner:10};
+  const map = {kategori:0, tambah:1, barang:2, inventory:3, nota:4, harian:5, member:6, promo:7, akun:8, backup:9, owner:10, wa:11};
   if (!Object.prototype.hasOwnProperty.call(map, page)) page = 'kategori';
   document.querySelectorAll('.admin-page').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
@@ -3972,6 +3977,7 @@ function showAdminPage(page){
   if(page === 'harian') loadDailyReport();
   if(page === 'member') renderOrders();
   if(page === 'owner') loadOwnerFinancePage();
+  if(page === 'wa') loadWA();
   if(page === 'barang') renderAdmin();
   if(page === 'kategori') renderCategoryAdmin();
   if(page === 'akun') renderMembers();
@@ -6092,9 +6098,10 @@ function escapeHtml(str) {
 let waBusy = false;
 async function openWaCart() {
   const params = new URLSearchParams(location.search);
-  if (waBusy || !params.has('wa') || IS_ADMIN_PAGE || !getMember()) return;
+  if (waBusy || (!params.has('wa') && !params.has('basket')) || IS_ADMIN_PAGE || !getMember()) return;
   waBusy = true;
   try {
+    if(params.has('basket'))return await waBasket(params.get('basket'));
     const id = params.get('wa'), mode = params.get('mode'), q = params.get('q');
     const qty = Number(params.get('qty'));
     if (!/^\d{1,16}$/.test(id) || !['small','big'].includes(mode) ||
@@ -6132,7 +6139,7 @@ async function openWaCart() {
       cart = current;
       cartOpen = true;
       saveCart();
-      document.querySelector('.cart')?.scrollIntoView({block:'start'});
+      document.querySelector('.cart')?.scrollIntoView?.({block:'start'});
     }
     history.replaceState(null,'',location.pathname);
   } catch(e) {
@@ -6140,5 +6147,108 @@ async function openWaCart() {
   } finally { waBusy=false; }
 }
 
+const waEl=id=>document.getElementById(id);
+let waCfg=null;
+async function waApi(path,data={}){
+ const res=await fetch(API_BASE+'/api/wa/'+path,{method:'POST',headers:apiHeaders({'Content-Type':'application/json'}),body:JSON.stringify(data)});
+ const r=await res.json();
+ if(!res.ok||!r.ok)throw Error(r.error||'Server belum siap.');
+ return r;
+}
+function waFilter(){
+ const text=waEl('waSearch').value.toLowerCase().trim(),el=waEl('waProduct');
+ el.replaceChildren(new Option('Pilih produk…',''));
+ getProducts().filter(p=>p.name.toLowerCase().includes(text)).slice(0,80).forEach(p=>el.add(new Option(p.name+' • '+p.id,String(p.id))));
+}
+function waLine(box,text,label,click){
+ const row=document.createElement('div'),btn=document.createElement('button');
+ row.className='wa-item';row.textContent=text;btn.textContent=label;btn.onclick=click;row.append(btn);box.append(row);
+}
+function waList(){
+ const box=waEl('waAliases');box.replaceChildren();
+ for(const [name,p] of Object.entries(waCfg.aliases))waLine(box,name+' → '+p.name,'Hapus',()=>{delete waCfg.aliases[name];waList()});
+}
+function waTeach(){
+ if(!waCfg)return;
+ const term=waEl('waAlias').value.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+ const p=getProducts().find(x=>String(x.id)===waEl('waProduct').value);
+ if(!p||term.length<2)return alert('Isi istilah dan pilih produk.');
+ waCfg.aliases[term]={id:p.id,name:p.name};waList();waEl('waAlias').value='';
+}
+function waMiss(rows){
+ const box=waEl('waMiss');box.replaceChildren();
+ if(!rows.length)box.textContent='Belum ada pertanyaan.';
+ for(const row of rows.sort((a,b)=>b.time-a.time))waLine(box,row.text,'Ajari',()=>{waEl('waAlias').value=row.text;waEl('waSearch').focus()});
+}
+async function loadWA(){
+ waEl('waSave').disabled=true;
+ try{
+  const r=await waApi('config');waCfg=r.config;
+  for(const field of ['enabled','public','alerts','greeting','joke']){
+   waEl('wa'+field[0].toUpperCase()+field.slice(1))[typeof waCfg[field]==='boolean'?'checked':'value']=waCfg[field];
+  }
+  waFilter();waList();waMiss(r.misses);
+  waEl('waStatus').textContent=!r.configured?'JSA_BOT_KEY belum terpasang.':r.last?'Terakhir terhubung '+new Date(r.last).toLocaleString('id-ID'):'Menunggu bot terhubung.';
+  waEl('waSave').disabled=false;
+ }catch(e){waEl('waStatus').textContent=e.message}
+}
+async function saveWA(){
+ const cfg={...waCfg,enabled:waEl('waEnabled').checked,public:waEl('waPublic').checked,alerts:waEl('waAlerts').checked,greeting:waEl('waGreeting').value,joke:waEl('waJoke').value};
+ if((cfg.public&&!waCfg.public||cfg.alerts&&!waCfg.alerts)&&!confirm('Aktifkan pengiriman otomatis sesuai pilihan ini?'))return;
+ try{await waApi('config',{save:cfg});await loadWA();waEl('waStatus').textContent='Pengaturan tersimpan. '+waEl('waStatus').textContent}catch(e){alert(e.message)}
+}
+async function clearWA(){
+ if(!confirm('Hapus riwayat pertanyaan yang belum terjawab?'))return;
+ try{await waApi('config',{clear:true});waMiss([])}catch(e){alert(e.message)}
+}
+async function waCode(kind){
+ try{
+  const data={};
+  if(kind==='member'){
+   data.username=getMember().username;
+   const dlg=document.createElement('dialog');
+   dlg.innerHTML='<form method="dialog"><h3>Tautkan WhatsApp selama 30 hari</h3><p>Izinkan akses pesanan terakhir dan barang favorit dari nomor akun ini.</p><input type="password" placeholder="Kata sandi member" autocomplete="current-password"><button class="btn" value="ok">Buat kode</button><button value="cancel">Batal</button></form>';
+   document.body.append(dlg);dlg.showModal();await new Promise(resolve=>dlg.onclose=resolve);
+   data.password=dlg.querySelector('input').value;dlg.remove();
+   if(dlg.returnValue!=='ok'||!data.password)return;
+  }
+  const r=await waApi(kind,data);
+  const cmd=kind==='member'?'tautkan ':'omzet ';
+  prompt('Kirim hanya ke bot toko dari nomor terdaftar. Kode sekali pakai berlaku 5 menit.'+(kind==='owner'?' Ganti omzet dengan laris atau stok untuk laporan lain.':''),cmd+r.code);
+ }catch(e){alert(e.message)}
+}
+async function waBasket(encoded){
+ const parts=encoded.split(',');
+ if(parts.length>15||parts.some(x=>!/^\d{1,16}:[bs]:[1-9]\d{0,2}$/.test(x)))throw Error('Tautan keranjang tidak valid.');
+ const ids=parts.map(x=>x.split(':')[0]);
+ const response=await fetch(API_BASE+'/api/wa-products?ids='+ids.join(','),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw Error('Katalog belum bisa diakses.');
+ const rows=(await response.json()).products;
+ if(!getMember())return;
+ const original=localStorage.getItem('jsa_cart')||'[]',next=JSON.parse(original);
+ const summary=[];let total=0;
+ for(const part of parts){
+  const [id,mode,count]=part.split(':'),qty=Number(count),big=mode==='b',saleType=big?'besar':'kecil';
+  const p=rows.find(r=>String(r.id)===id);
+  if(!p)throw Error('Salah satu produk sudah tidak tersedia.');
+  const displayUnit=big?p.bigUnit:p.smallUnit,displayPrice=getMemberPrice(p,big?'big':'small');
+  const amount=qty*(big?p.contentPerBig:1);
+  const used=next.filter(i=>String(i.id)===id).reduce((n,i)=>n+Number(i.qtySmall),0);
+  if(!(amount>0&&displayPrice>0&&used+amount<=p.stockSmall))throw Error('Periksa stok dan harga '+p.name+'. Keranjang belum diubah.');
+  const item=next.find(i=>String(i.id)===id&&i.saleType===saleType);
+  if(item){item.displayQty=Number(item.displayQty)+qty;item.qtySmall=Number(item.qtySmall)+amount}
+  else next.push({id:p.id,name:p.name,saleType,displayUnit,displayPrice,displayQty:qty,qtySmall:amount,smallUnit:p.smallUnit,priceSmall:p.priceSmall});
+  summary.push(p.name+' × '+qty+' '+displayUnit+' • '+rp(qty*displayPrice));total+=qty*displayPrice;
+ }
+ if(confirm('Tambahkan ke keranjang yang ada?\n\n'+summary.join('\n')+'\n\nTotal tambahan '+rp(total)+'\nPeriksa harga akun sebelum checkout.')){
+  if(original!==(localStorage.getItem('jsa_cart')||'[]'))throw Error('Keranjang berubah. Muat ulang halaman.');
+  rememberPublicProducts(rows);cart=next;cartOpen=true;saveCart();document.querySelector('.cart')?.scrollIntoView?.({block:'start'});
+ }
+ history.replaceState(null,'',location.pathname);
+}
+
+if(!IS_ADMIN_PAGE&&SERVER_MODE&&document.getElementById('memberInfoBox')){
+ const b=document.createElement('button');b.className='btn';b.textContent='Tautkan WhatsApp';b.onclick=()=>waCode('member');document.getElementById('memberInfoBox').append(b);
+}
 init();
 
