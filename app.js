@@ -3375,6 +3375,7 @@ function updateMemberAccess(){
     document.body.classList.remove('member-locked');
     if(gate) gate.classList.add('hidden');
     if(app) app.classList.remove('hidden');
+    void openWaCart();
   }else{
     document.body.classList.add('member-locked');
     if(gate) gate.classList.remove('hidden');
@@ -6086,6 +6087,57 @@ function escapeHtml(str) {
     .replaceAll('>','&gt;')
     .replaceAll('"','&quot;')
     .replaceAll("'",'&#039;');
+}
+
+let waBusy = false;
+async function openWaCart() {
+  const params = new URLSearchParams(location.search);
+  if (waBusy || !params.has('wa') || IS_ADMIN_PAGE || !getMember()) return;
+  waBusy = true;
+  try {
+    const id = params.get('wa'), mode = params.get('mode'), q = params.get('q');
+    const qty = Number(params.get('qty'));
+    if (!/^\d{1,16}$/.test(id) || !['small','big'].includes(mode) ||
+        !Number.isInteger(qty) || qty < 1 || qty > 999 || !q || q.length > 250)
+      throw Error('Tautan tidak valid.');
+    const res = await fetch(API_BASE + '/api/products?' + new URLSearchParams({ q, limit:100 }),
+      { cache:'no-store', signal:AbortSignal.timeout(12000) });
+    if (!res.ok) throw Error('Katalog tidak dapat diakses.');
+    const row = (await res.json()).products.find(p => String(p.id) === id);
+    if (!row || row.name.trim() !== q) throw Error('Produk berubah. Minta tautan baru.');
+    if (!getMember()) return;
+    const big = mode === 'big';
+    const unit = big ? row.bigUnit : row.smallUnit;
+    const amount = qty * (big ? row.contentPerBig : 1);
+    const price = getMemberPrice(row, mode);
+    const saleType = big ? 'besar' : 'kecil';
+    if (unit !== params.get('unit') || !(price > 0 && amount > 0))
+      throw Error('Periksa kembali harga dan satuan dengan admin.');
+    const current = JSON.parse(localStorage.getItem('jsa_cart') || '[]');
+    const used = current.filter(i=>String(i.id)===id).reduce((sum,i)=>sum+Number(i.qtySmall),0);
+    if (!(used + amount <= row.stockSmall)) throw Error('Stok tidak cukup termasuk isi keranjang saat ini.');
+    const accepted = confirm('Tambahkan ke keranjang?\n'+row.name+'\n'+qty+' '+unit+' × '+rp(price)+' = '+rp(price*qty)+
+      (used ? '\nProduk ini sudah ada di keranjang. Jumlah akan ditambah.' : '')+
+      '\nPesanan baru dibuat setelah Anda memilih Selesaikan Belanja.');
+    if (accepted) {
+      if (JSON.stringify(current) !== (localStorage.getItem('jsa_cart') || '[]'))
+        throw Error('Keranjang berubah. Muat ulang halaman.');
+      const item = current.find(i=>String(i.id)===id && i.saleType===saleType);
+      if (item) {
+        item.displayQty = Number(item.displayQty)+qty;
+        item.qtySmall = Number(item.qtySmall)+amount;
+      } else current.push({id:row.id,name:row.name,saleType,displayQty:qty,displayUnit:unit,
+        displayPrice:price,qtySmall:amount,smallUnit:row.smallUnit,priceSmall:row.priceSmall});
+      rememberPublicProducts([row]);
+      cart = current;
+      cartOpen = true;
+      saveCart();
+      document.querySelector('.cart')?.scrollIntoView({block:'start'});
+    }
+    history.replaceState(null,'',location.pathname);
+  } catch(e) {
+    alert('Keranjang WhatsApp — '+e.message);
+  } finally { waBusy=false; }
 }
 
 init();
